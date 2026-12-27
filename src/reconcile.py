@@ -32,7 +32,10 @@ def source_ledger(folder=DATA, files=("full.csv", "incremental.csv")):
                 if len(whole) > 16:
                     continue
                 cents = int(whole) * 100 + int((fraction or "").ljust(2, "0"))
-                stamp = datetime.strptime(row["last_modified"].strip(), "%Y-%m-%dT%H:%M:%S")
+                try:
+                    stamp = datetime.strptime(row["last_modified"].strip(), "%Y-%m-%dT%H:%M:%S")
+                except ValueError:
+                    continue
                 entry = (account, kind, day, cents)
                 if seen.setdefault((key, stamp), entry) != entry:
                     raise ValueError(f"Ambiguous source version for {key}")

@@ -111,7 +111,7 @@ def _load(con, file, fail, max_reject_rate):
             raise ValueError("Previously processed file changed; use a new immutable batch name")
         return {"batch":batch, "status":"SKIPPED"}
     with io.StringIO(payload.decode("utf-8"), newline="") as f:
-        reader = csv.DictReader(f)
+        reader = csv.DictReader(f, strict=True)
         if reader.fieldnames != FIELDS:
             raise ValueError("Schema mismatch: " + str(reader.fieldnames))
         rows = list(reader)
@@ -121,7 +121,7 @@ def _load(con, file, fail, max_reject_rate):
     old = con.execute("SELECT watermark FROM control WHERE id=1").fetchone()[0]
     # Each immutable file is already a delta. Read late arrivals even when
     # the upper timestamp is unchanged. The upsert rejects stale versions.
-    upper = max([old] + [parse_ts(row["last_modified"]) for row in rows])
+    upper = old
     winners, rejected, valid = {}, [], 0
     for n,row in enumerate(rows, 1):
         try:
@@ -130,6 +130,9 @@ def _load(con, file, fail, max_reject_rate):
             rejected.append((batch,n,json.dumps(row),str(exc)))
             continue
         remember(con, item)
+        # Only accepted records can advance the local source checkpoint.
+        if CONFIG["mode"] == "watermark":
+            upper = max(upper, item[5])
         valid += 1
         if item[0] not in winners or item[5] > winners[item[0]][5]:
             winners[item[0]] = item

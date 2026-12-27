@@ -98,3 +98,21 @@ class BatchSafety(unittest.TestCase):
             expected = json.loads(path.read_text())
             pipeline = next(r for r in template["resources"] if f"/{path.stem}'" in r["name"])
             self.assertEqual(expected["properties"], pipeline["properties"])
+
+    def test_bad_timestamp_is_quarantined(self):
+        invalid = [*self.row[:-1], "bad-time"]
+        good = ["NEW", *self.row[1:]]
+        result = run(self.db, self.batch(good, invalid), max_reject_rate=0.5)
+        self.assertEqual((result["valid"], result["rejected"]), (1, 1))
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM rejects WHERE batch='delta.csv'").fetchone()[0], 1)
+
+    def test_rejected_future_row_cannot_advance_watermark(self):
+        invalid = [*self.row[:-2], "-1", "2099-12-31T23:59:59"]
+        valid = ["NEW", *self.row[1:-1], "2026-02-01T00:00:00"]
+        result = run(self.db, self.batch(valid, invalid))
+        self.assertEqual(result["watermark"], valid[-1])
+
+    def test_reference_ignores_invalid_time(self):
+        from reconcile import source_ledger
+        path = self.batch(self.row, ["X", *self.row[1:-1], "bad-time"])
+        self.assertEqual(list(source_ledger(path.parent, [path.name])), [self.row[0]])

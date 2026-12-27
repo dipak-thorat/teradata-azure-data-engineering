@@ -30,6 +30,10 @@ An exact repeat is safe. Two valid records with the same key and change time but
 
 Both implementations accept nonnegative decimal amounts with an optional leading plus sign, up to 16 integer digits excluding leading zeros and at most two fractional digits. Values such as `1e3`, `-0` and `1.000` go to quarantine.
 
+## Input quality
+
+In the local runner, a malformed timestamp counts toward the rejection limit. Only valid rows move a time-based checkpoint. File tracking preserves late arrivals. A structural CSV error stops the entire load. The [regression tests](tests/test_batch_safety.py) exercise these boundaries.
+
 ## Run locally
 
 Use Python 3.10+ from the repository root. The scripts use the standard library and synthetic data.
