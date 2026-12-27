@@ -1,0 +1,49 @@
+{
+  "engine": "SQLite 3.55.0",
+  "python": "3.12.16",
+  "platform": "Linux",
+  "rows": 100000,
+  "pairs": 9,
+  "query": [
+    "SELECT period, count(*), sum(movement_cents) FROM detail NOT INDEXED WHERE account_id=? GROUP BY period ORDER BY period",
+    "SELECT period, count(*), sum(movement_cents) FROM detail INDEXED BY lookup WHERE account_id=? GROUP BY period ORDER BY period"
+  ],
+  "plans": [
+    [
+      "SCAN detail",
+      "USE TEMP B-TREE FOR GROUP BY"
+    ],
+    [
+      "SEARCH detail USING COVERING INDEX lookup (account_id=?)"
+    ]
+  ],
+  "build_ms": 42.328,
+  "scan_ms": 3.1726,
+  "indexed_ms": 0.0184,
+  "matched": 101,
+  "groups": 12,
+  "timings_ms": [
+    [
+      2.618785,
+      3.262137,
+      3.172581,
+      3.244951,
+      3.212021,
+      2.881992,
+      2.976035,
+      3.799328,
+      2.914542
+    ],
+    [
+      0.025349,
+      0.01339,
+      0.021092,
+      0.013059,
+      0.020511,
+      0.01314,
+      0.018408,
+      0.012669,
+      0.021442
+    ]
+  ]
+}

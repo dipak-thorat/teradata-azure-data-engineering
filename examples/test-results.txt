@@ -22,8 +22,12 @@ test_raw_source_is_authoritative (test_etl.PipelineTests.test_raw_source_is_auth
 test_replay (test_etl.PipelineTests.test_replay) ... ok
 test_schema_mismatch (test_etl.PipelineTests.test_schema_mismatch) ... ok
 test_scientific_notation_quarantined (test_etl.PipelineTests.test_scientific_notation_quarantined) ... ok
+test_alarm (test_operations.OperationalChecks.test_alarm) ... ok
+test_covering_index (test_operations.OperationalChecks.test_covering_index) ... ok
+test_dashboard (test_operations.OperationalChecks.test_dashboard) ... ok
+test_recorded_experiment (test_operations.OperationalChecks.test_recorded_experiment) ... ok
 
 ----------------------------------------------------------------------
-Ran 24 tests in 0.543s
+Ran 28 tests in 0.557s
 
 OK

@@ -6,6 +6,12 @@
 
 Azure Data Factory coordinates a Databricks JDBC extract from Teradata. The design stages Parquet in ADLS Gen2, merges transactions into Delta Lake and publishes reporting tables to a Synapse dedicated SQL pool.
 
+## Performance and operations
+
+[100,000-row SQL comparison](evidence/README.md) · [Query plans and raw trials](evidence/benchmark.json) · [Terraform monitoring](infra/README.md)
+
+The CI benchmark compares the results of both query plans on each trial. Open the Spark job summary for task counts and shuffle metrics. The monitoring configuration is validated separately from a live deployment.
+
 ## What the demo shows
 
 **Test a balanced error.** Add one cent to `F001` and subtract one from `F002`. The total stays at 30,582.25. The [reconciliation test](tests/test_etl.py) catches both changes by comparing each key, account, type, date and amount against [controls calculated from the source CSVs](src/reconcile.py). The control calculation independently validates the raw rows, selects the latest valid version per key and sums integer cents. It stops on contradictory versions with the same timestamp. The [example ledger](data/control_ledger.csv) is a reproducible export, never an input to the comparison.

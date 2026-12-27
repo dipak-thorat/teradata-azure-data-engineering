@@ -34,7 +34,28 @@ jobs:
       - run: python -m pip install -r integration/requirements.txt
       - run: python -m unittest discover -s integration -v
       - run: python integration/benchmark.py --rows 100000 > spark-plan.txt
+        env:
+          CAPTURE_SPARK: "1"
       - uses: actions/upload-artifact@v4
         with:
           name: spark-physical-plans
           path: spark-plan.txt
+      - run: python benchmark_report.py > spark-evidence/benchmark.json
+      - run: python stage_report.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spark-evidence
+          path: spark-evidence/
+          if-no-files-found: error
+          retention-days: 14
+  monitoring:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.9.8'
+      - run: terraform -chdir=infra init -backend=false -input=false
+      - run: terraform -chdir=infra validate
+      - run: terraform -chdir=infra test

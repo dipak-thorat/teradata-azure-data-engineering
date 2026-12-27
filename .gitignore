@@ -9,3 +9,8 @@ deployment/parameters.dev.json
 .DS_Store
 deployment/parameters.*.json
 !deployment/parameters.example.json
+.terraform/
+*.tfstate*
+*.tfvars*
+*.tfplan
+spark-evidence/

@@ -29,5 +29,7 @@ with tempfile.TemporaryDirectory() as folder:
                     raise RuntimeError("Aggregation drift")
                 print("AQE", adaptive, "trial", trial, "seconds", round(perf_counter()-start, 4))
             grouped.explain("formatted")
+        from spark_capture import capture
+        capture(spark, grouped)
     finally:
         spark.stop()

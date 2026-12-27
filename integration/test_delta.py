@@ -1,4 +1,5 @@
 """Integration test for the same PySpark and Delta functions used by the notebook."""
+import os
 import sys
 import tempfile
 import unittest
@@ -21,7 +22,7 @@ def session(folder):
                .config("spark.sql.session.timeZone", "UTC")
                .config("spark.sql.shuffle.partitions", "2")
                .config("spark.databricks.delta.snapshotPartitions", "2")
-               .config("spark.ui.enabled", "false"))
+               .config("spark.ui.enabled", "true" if os.getenv("CAPTURE_SPARK") == "1" else "false"))
     spark = configure_spark_with_delta_pip(builder).getOrCreate()
     spark.sparkContext.setLogLevel("ERROR")
     return spark

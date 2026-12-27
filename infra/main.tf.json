@@ -1,0 +1,58 @@
+{
+  "terraform": {
+    "required_version": ">= 1.7.0",
+    "required_providers": {
+      "azurerm": {
+        "source": "hashicorp/azurerm",
+        "version": "~> 4.0"
+      }
+    }
+  },
+  "provider": {
+    "azurerm": {
+      "features": [
+        {}
+      ]
+    }
+  },
+  "variable": {
+    "factory_id": {
+      "type": "string"
+    },
+    "resource_group": {
+      "type": "string"
+    },
+    "action_group_id": {
+      "type": "string"
+    }
+  },
+  "resource": {
+    "azurerm_monitor_metric_alert": {
+      "failure": {
+        "name": "teradata-azure-data-engineering-failures",
+        "resource_group_name": "${var.resource_group}",
+        "scopes": [
+          "${var.factory_id}"
+        ],
+        "description": "Inspect failed ADF runs and reconcile before retrying.",
+        "severity": 2,
+        "frequency": "PT1M",
+        "window_size": "PT5M",
+        "criteria": [
+          {
+            "metric_namespace": "Microsoft.DataFactory/factories",
+            "metric_name": "PipelineFailedRuns",
+            "aggregation": "Total",
+            "operator": "GreaterThan",
+            "threshold": 0
+          }
+        ],
+        "action": [
+          {
+            "action_group_id": "${var.action_group_id}"
+          }
+        ]
+      }
+    }
+  }
+}
