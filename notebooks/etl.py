@@ -13,7 +13,7 @@ PROJECT = 1
 # COMMAND ----------
 # ADF passes these widgets; CSV mode also allows a manual smoke test.
 for key,default in {
-    "mode":"csv", "input_path":"", "lake_root":"", "catalog":"", "schema":"",
+    "jdbc_partitions":"1", "mode":"csv", "input_path":"", "lake_root":"", "catalog":"", "schema":"",
     "run_id":"manual_full", "old_watermark":"1900-01-01T00:00:00", "expected_rows":"-1",
     "td_url":"", "secret_scope":"", "td_user_key":"teradata-user",
     "td_password_key":"teradata-password"
@@ -42,18 +42,31 @@ if mode=="teradata" and PROJECT==1:
     url=arg("td_url")
     if not url.startswith("jdbc:teradata://"): raise ValueError("Set Teradata JDBC URL with TLS")
     # Add the approved Teradata JDBC jar to compute. Scope is backed by Key Vault.
-    def jdbc(query):
-        return (spark.read.format("jdbc").option("url",url)
+    def jdbc(query, partitions=1):
+        reader = (spark.read.format("jdbc").option("url",url)
             .option("driver","com.teradata.jdbc.TeraDriver")
             .option("user",dbutils.secrets.get(arg("secret_scope"),arg("td_user_key")))
             .option("password",dbutils.secrets.get(arg("secret_scope"),arg("td_password_key")))
-            .option("query",query).option("fetchsize","10000").load())
+            .option("fetchsize","10000"))
+        if partitions == 1:
+            return reader.option("query", query).load()
+        # Split only within the filtered source window. Bounds determine stride.
+        return (reader.option("dbtable", f"({query}) AS tx_window")
+                .option("partitionColumn", "last_modified")
+                .option("lowerBound", ts(arg("old_watermark")))
+                .option("upperBound", ts(upper))
+                .option("numPartitions", str(partitions)).load())
     maximum=jdbc("SELECT MAX(last_modified) AS upper_ts FROM demo_source.financial_transactions").first()[0]
     if maximum is not None and ts(str(maximum)) > ts(upper):
         upper=maximum.isoformat()
+    partitions = int(arg("jdbc_partitions"))
+    if not 1 <= partitions <= 8:
+        raise ValueError("Choose 1 to 8 JDBC partitions")
+    if ts(upper) <= ts(arg("old_watermark")):
+        partitions = 1
     raw=jdbc(f"SELECT {','.join(FIELDS)} FROM demo_source.financial_transactions "
              f"WHERE last_modified > TIMESTAMP '{ts(arg('old_watermark'))}' "
-             f"AND last_modified <= TIMESTAMP '{ts(upper)}'")
+             f"AND last_modified <= TIMESTAMP '{ts(upper)}'", partitions)
 elif mode=="parquet":
     raw=spark.read.parquet(arg("input_path"))
 elif mode=="csv":

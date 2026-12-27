@@ -64,6 +64,9 @@ def run(con, file, fail=False):
         if reader.fieldnames != FIELDS:
             raise ValueError("Schema mismatch: " + str(reader.fieldnames))
         rows = list(reader)
+        for line, row in enumerate(rows, 2):
+            if None in row or None in row.values():
+                raise ValueError(f"Schema mismatch at record {line}")
     old = con.execute("SELECT watermark FROM control WHERE id=1").fetchone()[0]
     # Source timestamp is mandatory for watermark mode, even for rejected business data.
     if CONFIG["mode"] == "watermark":

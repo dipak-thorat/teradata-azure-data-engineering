@@ -1,7 +1,9 @@
 business_date,transaction_type,record_count,total_cents
-2025-01-01,Deposit,1,12500
-2025-01-01,Withdrawal,1,4050
-2025-01-02,Deposit,1,20000
-2025-01-02,Transfer,1,7525
-2025-01-03,Transfer,1,6000
-2025-01-03,Withdrawal,1,3000
+2025-01-01,Deposit,1,512500
+2025-01-01,Withdrawal,1,166050
+2025-01-02,Deposit,6,924250
+2025-01-02,Transfer,6,419275
+2025-01-02,Withdrawal,5,117250
+2025-01-03,Deposit,4,177300
+2025-01-03,Transfer,5,429300
+2025-01-03,Withdrawal,5,312300
