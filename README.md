@@ -12,7 +12,7 @@ Azure Data Factory coordinates a Databricks JDBC extract from Teradata. The desi
 
 **Plan the extraction.** The [notebook](notebooks/etl.py) defaults to a single JDBC connection. For a bounded incremental window, try `jdbc_partitions=2` with source-owner approval. Check timestamp skew, source load and elapsed time before increasing parallelism. A first load starting in 1900 can concentrate rows in one partition. Keep the filter in the SQL query because Spark bounds control partition stride.
 
-[Compare Teradata, T-SQL and Spark SQL syntax](sql/dialect_mapping.sql). The examples assume matching staging tables.
+[Standard SQL examples](sql/dialect_mapping.sql) find the latest source timestamp per transaction and rank the ten most recently updated keys. These queries include raw records before validation.
 
 ## Checkpoint and late data policy
 
@@ -33,6 +33,7 @@ python src/local_etl.py --batch full
 python src/local_etl.py --batch incremental
 python src/reconcile.py
 python -m unittest discover -s tests -v
+python src/check_sql.py
 ~~~
 
 The main script writes to `output/`. Use a fresh directory with `--output` for a clean run. Both batches must use the same directory. The scenario script runs in memory.
@@ -49,6 +50,10 @@ The main script writes to `output/`. Use a fresh directory with `--output` for a
 [Audit log](examples/audit.csv) · [Rejected rows](examples/rejects.csv) · [Silver records](examples/silver.csv) · [Gold totals](examples/gold.csv) · [Test results](examples/test-results.txt)
 
 Amounts in the exported CSV files use integer cents. The table above shows decimal units.
+
+## SQL validation
+
+Run `python src/check_sql.py` to execute the [reports](sql/analytics.sql) and [quality checks](sql/quality_checks.sql) in SQLite. The check uses temporary tables and integer cents to compare daily totals and category breakdowns with the local warehouse. It needs no cloud account.
 
 ## Local performance
 

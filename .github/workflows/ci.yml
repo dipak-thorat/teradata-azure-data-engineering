@@ -15,3 +15,4 @@ jobs:
       - run: python -m unittest discover -s tests -v
       - run: python src/local_etl.py
       - run: python src/reconcile.py
+      - run: python src/check_sql.py
