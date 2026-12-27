@@ -2,7 +2,7 @@
 # Import this file as a Python notebook. Run on a UC-enabled Databricks Runtime.
 from pyspark.sql import functions as F, Window
 from delta.tables import DeltaTable
-from datetime import datetime
+from datetime import datetime, timedelta
 import json, re
 
 ID, ENTITY, CAT = 'transaction_id', 'account_id', 'transaction_type'
@@ -39,6 +39,9 @@ def ts(value):
     # Timestamp text is validated before being inserted into source SQL.
     return datetime.fromisoformat(value.replace("Z","+00:00")).strftime("%Y-%m-%d %H:%M:%S.%f")
 if mode=="teradata" and PROJECT==1:
+    # Re-read an inclusive overlap even when MAX(last_modified) is unchanged.
+    checkpoint = datetime.fromisoformat(arg("old_watermark").replace("Z", "+00:00"))
+    lower = (checkpoint - timedelta(hours=48)).isoformat()
     url=arg("td_url")
     if not url.startswith("jdbc:teradata://"): raise ValueError("Set Teradata JDBC URL with TLS")
     # Add the approved Teradata JDBC jar to compute. Scope is backed by Key Vault.
@@ -53,7 +56,7 @@ if mode=="teradata" and PROJECT==1:
         # Split only within the filtered source window. Bounds determine stride.
         return (reader.option("dbtable", f"({query}) AS tx_window")
                 .option("partitionColumn", "last_modified")
-                .option("lowerBound", ts(arg("old_watermark")))
+                .option("lowerBound", ts(lower))
                 .option("upperBound", ts(upper))
                 .option("numPartitions", str(partitions)).load())
     maximum=jdbc("SELECT MAX(last_modified) AS upper_ts FROM demo_source.financial_transactions").first()[0]
@@ -65,7 +68,7 @@ if mode=="teradata" and PROJECT==1:
     if ts(upper) <= ts(arg("old_watermark")):
         partitions = 1
     raw=jdbc(f"SELECT {','.join(FIELDS)} FROM demo_source.financial_transactions "
-             f"WHERE last_modified > TIMESTAMP '{ts(arg('old_watermark'))}' "
+             f"WHERE last_modified >= TIMESTAMP '{ts(lower)}' "
              f"AND last_modified <= TIMESTAMP '{ts(upper)}'", partitions)
 elif mode=="parquet":
     raw=spark.read.parquet(arg("input_path"))
@@ -95,7 +98,7 @@ clean=(raw.select(*[F.trim(F.col(k)).alias(k) for k in FIELDS])
 good=(F.col(ID).isNotNull() & (F.length(ID)>0) & F.col(ENTITY).isNotNull() &
       (F.length(ENTITY)>0) & F.col(CAT).isin(GROUPS) &
       F.col("parsed_day").isNotNull() & F.col("parsed_ts").isNotNull() &
-      F.col("amount").rlike(r"^[+]?[0-9]+(\.[0-9]{1,2})?$") &
+      F.col("amount").rlike(r"^[+]?[0-9]+(\.[0-9]{1,2})?\z") &
       F.col("parsed_amount").isNotNull() & (F.col("parsed_amount")>=0))
 good=F.coalesce(good,F.lit(False))
 rejects=clean.filter(~good).select(*FIELDS).withColumn("reason",F.lit("invalid key/category/date/timestamp/amount"))

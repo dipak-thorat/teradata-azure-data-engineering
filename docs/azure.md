@@ -8,7 +8,7 @@ These instructions describe a sandbox deployment. Cloud services may incur charg
 
 1. Source owner creates demo_source in a Teradata sandbox and runs sql/source_full.sql. Grant SELECT only on financial_transactions. Run source_incremental.sql after the first run. Never write in the client's database.
 2. Configure approved private network routes and TLS trust. Install approved Teradata JDBC driver on compute. Set approved encrypted JDBC URL and Key Vault-backed Databricks secret scope with teradata-user and teradata-password. Notebook reads credentials via dbutils.secrets.
-3. Initialize separate Azure SQL control with sql/control.sql. ADF reads old checkpoint and calls notebook with JDBC settings. It queries MAX(last_modified) then reads the bounded timestamp window. ADF does not copy Teradata rows.
+3. Initialize separate Azure SQL control with sql/control.sql. ADF reads old checkpoint and calls notebook with JDBC settings. It queries MAX(last_modified) then reads the inclusive window from the last checkpoint minus 48 hours through the upper timestamp. ADF does not copy Teradata rows.
 4. Notebook archives Bronze, validates, deduplicates via Delta MERGE and builds Gold fact, dimension and daily tables. Export fact and dim to warehouse_export/<run-id>/fact and dim in Parquet.
 5. Provision Synapse Dedicated SQL Pool (not serverless). Replace YOUR_ACCOUNT and YOUR_CONTAINER in sql/synapse.sql and run against the pool. Grant Synapse workspace managed identity Storage Blob Data Reader and ADF MI permission to execute dbo.publish_finance (ensure execution context can COPY and change tables). Configure Entra admin, security and approved network. ADF invokes the procedure; COPY INTO stages both snapshots, checks counts, publishes in a transaction.
 6. Commit watermark only after successful publish. Failure keeps old checkpoint, rerun; full snapshot from Silver replaces warehouse data idempotently.
@@ -59,8 +59,7 @@ ADF Studio > Author > PL_Main > Debug or Add trigger > Trigger now. For schedule
 
 Gold rebuild and full snapshot publication suit the tiny demo. At scale rebuild only affected partitions;
 evaluate Delta OPTIMIZE/clustering and JDBC partitioning based on Spark UI and source load.
-Timestamp windows assume complete source batches with increasing UTC timestamps. For late/same-timestamp
-changes use an agreed overlap + MERGE, composite cursor or CDC/change tracking. Deletes need explicit
+The 48-hour overlap assumes UTC timestamps. Backfill changes older than this window or use CDC. Deletes need explicit
 tombstones or reconciliation. Agree quarantine thresholds with the business.
 Delta and Azure SQL writes are not a distributed transaction; replay with the same immutable input is
 idempotent for MERGE and Gold rebuild. Avoid concurrent writers.

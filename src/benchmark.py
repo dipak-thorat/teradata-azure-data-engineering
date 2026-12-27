@@ -11,7 +11,7 @@ from local_etl import connect, ROOT, run
 
 def benchmark():
     with TemporaryDirectory() as folder:
-        path = Path(folder) / "benchmark.csv"
+        path = Path(folder) / "full.csv"
         with (ROOT / "data/full.csv").open() as source:
             reader = csv.reader(source)
             header, row = next(reader), next(reader)

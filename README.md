@@ -8,11 +8,21 @@ Azure Data Factory coordinates a Databricks JDBC extract from Teradata. The desi
 
 ## What the demo shows
 
-**Test a balanced error.** Add one cent to `F001` and subtract one from `F002`. The total stays at 30,582.25. The [reconciliation test](tests/test_etl.py) catches both changes by comparing each key, account, type, date and amount against a [fixed synthetic snapshot](data/control_ledger.csv). This snapshot was derived from the sample output. In a migration, obtain control data independently from the source.
+**Test a balanced error.** Add one cent to `F001` and subtract one from `F002`. The total stays at 30,582.25. The [reconciliation test](tests/test_etl.py) catches both changes by comparing each key, account, type, date and amount against [controls calculated from the source CSVs](src/reconcile.py). The control calculation independently validates the raw rows, selects the latest valid version per key and sums integer cents. It stops on contradictory versions with the same timestamp. The [example ledger](data/control_ledger.csv) is a reproducible export, never an input to the comparison.
 
 **Plan the extraction.** The [notebook](notebooks/etl.py) defaults to a single JDBC connection. For a bounded incremental window, try `jdbc_partitions=2` with source-owner approval. Check timestamp skew, source load and elapsed time before increasing parallelism. A first load starting in 1900 can concentrate rows in one partition. Keep the filter in the SQL query because Spark bounds control partition stride.
 
 [Compare Teradata, T-SQL and Spark SQL syntax](sql/dialect_mapping.sql). The examples assume matching staging tables.
+
+## Checkpoint and late data policy
+
+Start a new local warehouse with `--batch full` or the default two-batch run. A successful full-load audit entry unlocks incremental files. Each new file is scanned in full, including records older than the checkpoint. The newest version per key wins and the watermark never moves backward. If you previously loaded the files out of order, use a fresh output directory to rebuild from both inputs.
+
+The Azure source query rereads the previous 48 hours, including the lower boundary, even if the maximum timestamp stays unchanged. The merge absorbs repeated rows. The cloud audit can count a previously seen input again. Backfill older arrivals or use change data capture for unbounded delays.
+
+## Amount validation
+
+Both implementations accept nonnegative decimal amounts with an optional leading plus sign, up to 16 integer digits excluding leading zeros and at most two fractional digits. Values such as `1e3`, `-0` and `1.000` go to quarantine.
 
 ## Run locally
 

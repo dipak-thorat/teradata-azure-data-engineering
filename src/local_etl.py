@@ -1,6 +1,7 @@
 """Offline reference implementation: Python + SQLite, no paid Azure account.
 Azure Spark implementation lives in notebooks/etl.py.
 """
+import re
 import argparse, csv, hashlib, json, sqlite3
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -23,6 +24,9 @@ def clean(row):
     day = date.fromisoformat(row["business_date"].strip()).isoformat()
     modified = parse_ts(row["last_modified"])
     raw = row["amount"].strip()
+    # Match the decimal(18,2) contract in the Databricks notebook.
+    if not re.fullmatch(r"[+]?[0-9]+(?:[.][0-9]{1,2})?", raw):
+        raise ValueError("invalid amount format")
     value = Decimal(raw)
     if not value.is_finite() or value < 0 or value >= Decimal("10000000000000000") or value != value.quantize(Decimal(".01")):
         raise ValueError("invalid amount (non-negative decimal with max 2 places)")
@@ -54,6 +58,10 @@ def run(con, file, fail=False):
     payload = file.read_bytes()
     digest = hashlib.sha256(payload).hexdigest()
     batch = file.name
+    if batch != "full.csv" and not con.execute(
+        "SELECT 1 FROM audit WHERE batch='full.csv'"
+    ).fetchone():
+        raise ValueError("Run --batch full successfully before incremental loads")
     previous = con.execute("SELECT digest FROM audit WHERE batch=?", (batch,)).fetchone()
     if previous:
         if previous[0] != digest:
@@ -68,10 +76,9 @@ def run(con, file, fail=False):
             if None in row or None in row.values():
                 raise ValueError(f"Schema mismatch at record {line}")
     old = con.execute("SELECT watermark FROM control WHERE id=1").fetchone()[0]
-    # Source timestamp is mandatory for watermark mode, even for rejected business data.
-    if CONFIG["mode"] == "watermark":
-        rows = [r for r in rows if parse_ts(r["last_modified"]) > old]
-    upper = max([old] + [parse_ts(r["last_modified"]) for r in rows]) if CONFIG["mode"] == "watermark" else old
+    # Each immutable file is already a delta. Read late arrivals even when
+    # the upper timestamp is unchanged. The upsert rejects stale versions.
+    upper = max([old] + [parse_ts(row["last_modified"]) for row in rows])
     winners, rejected, valid = {}, [], 0
     for n,row in enumerate(rows, 1):
         try:
@@ -124,5 +131,8 @@ if __name__ == "__main__":
     args.output.mkdir(parents=True,exist_ok=True)
     with connect(args.output/"warehouse.sqlite") as con:
         for name in (["full","incremental"] if args.batch=="all" else [args.batch]):
-            print(json.dumps(run(con,ROOT/"data"/(name+".csv"))))
+            try:
+                print(json.dumps(run(con, ROOT / "data" / (name + ".csv"))))
+            except ValueError as exc:
+                parser.error(str(exc))
         export(con,args.output)
