@@ -16,3 +16,25 @@ jobs:
       - run: python src/local_etl.py
       - run: python src/reconcile.py
       - run: python src/check_sql.py
+      - run: python src/pipeline.py --environment test
+  spark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SPARK_LOCAL_IP: 127.0.0.1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: python -m pip install -r integration/requirements.txt
+      - run: python -m unittest discover -s integration -v
+      - run: python integration/benchmark.py --rows 100000 > spark-plan.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spark-physical-plans
+          path: spark-plan.txt

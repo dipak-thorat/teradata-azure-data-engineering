@@ -1,7 +1,9 @@
 # Databricks notebook source
 # Import this file as a Python notebook. Run on a UC-enabled Databricks Runtime.
 from pyspark.sql import functions as F, Window
-from delta.tables import DeltaTable
+from lake import validate, merge_events
+from time import perf_counter
+started = perf_counter()
 from datetime import datetime, timedelta
 import json, re
 
@@ -13,7 +15,7 @@ PROJECT = 1
 # COMMAND ----------
 # ADF passes these widgets; CSV mode also allows a manual smoke test.
 for key,default in {
-    "jdbc_partitions":"1", "mode":"csv", "input_path":"", "lake_root":"", "catalog":"", "schema":"",
+    "jdbc_partitions":"1", "max_reject_rate":"0.25", "sla_seconds":"3600", "mode":"csv", "input_path":"", "lake_root":"", "catalog":"", "schema":"",
     "run_id":"manual_full", "old_watermark":"1900-01-01T00:00:00", "expected_rows":"-1",
     "td_url":"", "secret_scope":"", "td_user_key":"teradata-user",
     "td_password_key":"teradata-password"
@@ -77,7 +79,7 @@ elif mode=="csv":
 else:
     raise ValueError("Unsupported source mode")
 raw=raw.toDF(*[name.lower() for name in raw.columns])
-if set(raw.columns)!=set(FIELDS): raise ValueError(f"Unexpected schema: {raw.columns}")
+if sorted(raw.columns)!=sorted(FIELDS): raise ValueError(f"Unexpected schema: {raw.columns}")
 # Archive the original input in Bronze; banking already lands its original files in Bronze.
 raw=raw.cache()
 raw.count()
@@ -91,45 +93,28 @@ raw=raw.select(*[F.col(k).cast("string").alias(k) for k in FIELDS]).cache()
 raw_count=raw.count()
 expected=int(arg("expected_rows"))
 if expected>=0 and raw_count!=expected: raise RuntimeError("ADF copied count != Bronze count")
-clean=(raw.select(*[F.trim(F.col(k)).alias(k) for k in FIELDS])
-    .withColumn("parsed_day",F.expr("try_cast(business_date as date)"))
-    .withColumn("parsed_ts",F.expr("try_cast(last_modified as timestamp)"))
-    .withColumn("parsed_amount",F.expr("try_cast(amount as decimal(18,2))")))
-good=(F.col(ID).isNotNull() & (F.length(ID)>0) & F.col(ENTITY).isNotNull() &
-      (F.length(ENTITY)>0) & F.col(CAT).isin(GROUPS) &
-      F.col("parsed_day").isNotNull() & F.col("parsed_ts").isNotNull() &
-      F.col("amount").rlike(r"^[+]?[0-9]+(\.[0-9]{1,2})?\z") &
-      F.col("parsed_amount").isNotNull() & (F.col("parsed_amount")>=0))
-good=F.coalesce(good,F.lit(False))
-rejects=clean.filter(~good).select(*FIELDS).withColumn("reason",F.lit("invalid key/category/date/timestamp/amount"))
+valid, invalid = validate(raw, FIELDS, GROUPS)
+valid=valid.cache()
+rejects=invalid.select(*FIELDS).withColumn("reason",F.lit("invalid key/category/date/timestamp/amount"))
 reject_count=rejects.count()
 rejects.write.format("delta").mode("overwrite").save(f"{lake}/quarantine/{run_id}")
-# Source watermark must not silently skip records with missing timestamp.
-if PROJECT in (0,1) and mode!="csv" and clean.filter(F.col("parsed_ts").isNull()).limit(1).count():
-    raise RuntimeError("Missing source watermark; contact source owner")
-valid=(clean.filter(good).select(ID,ENTITY,CAT,F.col("parsed_day").alias("business_date"),
-          F.col("parsed_amount").alias("amount"),F.col("parsed_ts").alias("last_modified"))
-    .withColumn("row_hash",F.sha2(F.to_json(F.struct(*[F.col(x) for x in FIELDS])),256)))
+if PROJECT in (0,1) and mode!="csv" and invalid.filter("parsed_ts IS NULL").limit(1).count():
+    raise RuntimeError("DQ_WATERMARK")
+rate = reject_count / max(raw_count, 1)
+limit = float(arg("max_reject_rate"))
+if not 0 <= limit <= 1 or rate > limit:
+    raise ValueError("DQ_REJECT_RATE")
 valid_count=valid.count()
-window=Window.partitionBy(ID).orderBy(F.desc("last_modified"),F.desc("row_hash"))
-unique=valid.withColumn("rn",F.row_number().over(window)).filter("rn=1").drop("rn").cache()
-unique_count=unique.count()
 if raw_count!=valid_count+reject_count: raise RuntimeError("Raw count reconciliation failed")
-# COMMAND ----------
-# Delta MERGE inserts new business keys and updates changed ones; old records cannot overwrite newer data.
-if not spark.catalog.tableExists(table("silver")):
-    unique.limit(0).write.format("delta").saveAsTable(table("silver"))
-target=DeltaTable.forName(spark,table("silver"))
-(target.alias("t").merge(unique.alias("s"),f"t.{ID}=s.{ID}")
-    .whenMatchedUpdateAll(condition="s.last_modified > t.last_modified OR (s.last_modified = t.last_modified AND s.row_hash > t.row_hash)")
-    .whenNotMatchedInsertAll().execute())
+unique=merge_events(spark, valid, ID, table("silver"), table("event_versions"))
+unique_count=unique.count()
 silver=spark.table(table("silver"))
 if silver.groupBy(ID).count().filter("count > 1").limit(1).count(): raise RuntimeError("Silver duplicate key")
 # Gold is rebuilt from complete Silver, not only current batch (prevents double-counting).
 gold=silver.groupBy("business_date",CAT).agg(F.count("*").alias("record_count"),F.sum("amount").alias("total_amount"))
 gold.write.format("delta").mode("overwrite").saveAsTable(table("gold_daily"))
 ss=silver.agg(F.count("*"),F.coalesce(F.sum("amount"),F.lit(0))).first()
-gs=gold.agg(F.coalesce(F.sum("record_count"),F.lit(0)),F.coalesce(F.sum("total_amount"),F.lit(0))).first()
+gs=spark.table(table("gold_daily")).agg(F.coalesce(F.sum("record_count"),F.lit(0)),F.coalesce(F.sum("total_amount"),F.lit(0))).first()
 if tuple(ss)!=tuple(gs): raise RuntimeError("Silver/Gold count or amount mismatch")
 result={"run_id":run_id,"upper":upper,"raw":raw_count,"valid":valid_count,"rejected":reject_count,
         "duplicates":valid_count-unique_count,"silver_count":ss[0],"silver_total":str(ss[1])}
@@ -142,6 +127,10 @@ if PROJECT==1:
     fact.write.mode("overwrite").parquet(f"{lake}/warehouse_export/{run_id}/fact")
     dim.write.mode("overwrite").parquet(f"{lake}/warehouse_export/{run_id}/dim")
     result["dim_count"]=dim.count()
+elapsed=perf_counter()-started
+result.update(reject_rate=rate, duration_seconds=round(elapsed,3),
+              sla_breached=elapsed>float(arg("sla_seconds")))
+valid.unpersist()
 # Keep audit on own storage; never log credentials or actual rejected rows.
 spark.createDataFrame([(run_id,json.dumps(result))],["run_id","metrics"]).write.mode("overwrite").json(f"{lake}/audit/{run_id}")
 raw.unpersist();original.unpersist();unique.unpersist()

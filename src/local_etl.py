@@ -2,6 +2,8 @@
 Azure Spark implementation lives in notebooks/etl.py.
 """
 import re
+import io
+from time import perf_counter
 import argparse, csv, hashlib, json, sqlite3
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -52,9 +54,50 @@ def connect(path):
         SELECT business_date, category, COUNT(*) AS record_count, SUM(amount_cents) AS total_cents
         FROM silver GROUP BY business_date,category;
     """)
+    # Reconstruct past versions from Bronze when upgrading a demo warehouse.
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE name='versions'").fetchone():
+        with con:
+            con.execute("BEGIN IMMEDIATE")
+            con.execute("""CREATE TABLE versions (
+                id TEXT, modified TEXT, digest TEXT NOT NULL,
+                PRIMARY KEY(id, modified))""")
+            for (raw,) in con.execute("SELECT raw FROM bronze"):
+                try:
+                    row = clean(json.loads(raw))
+                except (ValueError, InvalidOperation, OverflowError, TypeError, AttributeError):
+                    continue
+                remember(con, row)
+            for row in con.execute("SELECT * FROM silver"):
+                remember(con, row)
     return con
 
-def run(con, file, fail=False):
+
+class VersionConflict(ValueError):
+    """Two distinct valid payloads claim the same business key and time."""
+
+
+def remember(con, row):
+    key, stamp, digest = row[0], row[5], row[6]
+    cur = con.execute("INSERT OR IGNORE INTO versions VALUES (?,?,?)", (key, stamp, digest))
+    if cur.rowcount == 0:
+        prior = con.execute("SELECT digest FROM versions WHERE id=? AND modified=?",
+                            (key, stamp)).fetchone()[0]
+        if prior != digest:
+            raise VersionConflict("DQ_CONFLICT: different payloads at the same key and timestamp")
+
+
+def run(con, file, fail=False, *, max_reject_rate=1.0, sla_seconds=60):
+    if not 0 <= max_reject_rate <= 1 or sla_seconds <= 0:
+        raise ValueError("Invalid data quality or SLA policy")
+    started = perf_counter()
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        result = _load(con, file, fail, max_reject_rate)
+        elapsed = perf_counter() - started
+        result.update(duration_ms=round(elapsed * 1000, 2), sla_breached=elapsed > sla_seconds)
+        return result
+
+def _load(con, file, fail, max_reject_rate):
     payload = file.read_bytes()
     digest = hashlib.sha256(payload).hexdigest()
     batch = file.name
@@ -67,7 +110,7 @@ def run(con, file, fail=False):
         if previous[0] != digest:
             raise ValueError("Previously processed file changed; use a new immutable batch name")
         return {"batch":batch, "status":"SKIPPED"}
-    with file.open(newline="",encoding="utf-8") as f:
+    with io.StringIO(payload.decode("utf-8"), newline="") as f:
         reader = csv.DictReader(f)
         if reader.fieldnames != FIELDS:
             raise ValueError("Schema mismatch: " + str(reader.fieldnames))
@@ -86,30 +129,43 @@ def run(con, file, fail=False):
         except (ValueError, InvalidOperation, OverflowError, TypeError, AttributeError) as exc:
             rejected.append((batch,n,json.dumps(row),str(exc)))
             continue
+        remember(con, item)
         valid += 1
-        if item[0] not in winners or item[5:] > winners[item[0]][5:]:
+        if item[0] not in winners or item[5] > winners[item[0]][5]:
             winners[item[0]] = item
-    with con:
-        con.executemany("INSERT INTO bronze VALUES(?,?,?)", [(batch,n,json.dumps(r)) for n,r in enumerate(rows,1)])
-        con.executemany("INSERT INTO rejects VALUES(?,?,?,?)", rejected)
-        con.executemany("""
-        INSERT INTO silver VALUES(?,?,?,?,?,?,?)
-        ON CONFLICT(id) DO UPDATE SET entity=excluded.entity, category=excluded.category,
-            business_date=excluded.business_date, amount_cents=excluded.amount_cents,
-            last_modified=excluded.last_modified,row_hash=excluded.row_hash
-        WHERE (excluded.last_modified,excluded.row_hash) > (silver.last_modified,silver.row_hash)
-        """, winners.values())
-        assert len(rows) == valid + len(rejected)
-        silver_count,silver_sum = con.execute("SELECT COUNT(*),COALESCE(SUM(amount_cents),0) FROM silver").fetchone()
-        gold_count,gold_sum = con.execute("SELECT COALESCE(SUM(record_count),0),COALESCE(SUM(total_cents),0) FROM gold").fetchone()
-        if (silver_count,silver_sum) != (gold_count,gold_sum):
-            raise RuntimeError("Gold reconciliation failed")
-        if fail:
-            raise RuntimeError("Simulated failure before checkpoint")
-        con.execute("INSERT INTO audit VALUES(?,?,?,?,?,?,?)",(batch,digest,upper,len(rows),valid,len(rejected),valid-len(winners)))
-        if CONFIG["mode"]=="watermark":
-            con.execute("UPDATE control SET watermark=? WHERE id=1",(upper,))
-    return {"batch":batch,"status":"SUCCESS","raw":len(rows),"valid":valid,"rejected":len(rejected),"duplicates":valid-len(winners),"silver_count":silver_count,"silver_total_cents":silver_sum,"watermark":upper}
+    rate = len(rejected) / max(1, len(rows))
+    if rate > max_reject_rate:
+        raise ValueError("DQ_REJECT_RATE: rejection threshold exceeded")
+    con.executemany("INSERT INTO bronze VALUES(?,?,?)", [(batch,n,json.dumps(r)) for n,r in enumerate(rows,1)])
+    con.executemany("INSERT INTO rejects VALUES(?,?,?,?)", rejected)
+    con.executemany("""
+    INSERT INTO silver VALUES(?,?,?,?,?,?,?)
+    ON CONFLICT(id) DO UPDATE SET entity=excluded.entity, category=excluded.category,
+        business_date=excluded.business_date, amount_cents=excluded.amount_cents,
+        last_modified=excluded.last_modified,row_hash=excluded.row_hash
+    WHERE excluded.last_modified > silver.last_modified
+    """, winners.values())
+    if len(rows) != valid + len(rejected):
+        raise RuntimeError("DQ_COUNT: input reconciliation failed")
+    silver_count,silver_sum = con.execute("SELECT COUNT(*),COALESCE(SUM(amount_cents),0) FROM silver").fetchone()
+    gold_count,gold_sum = con.execute("SELECT COALESCE(SUM(record_count),0),COALESCE(SUM(total_cents),0) FROM gold").fetchone()
+    if (silver_count,silver_sum) != (gold_count,gold_sum):
+        raise RuntimeError("Gold reconciliation failed")
+    if batch == "incremental.csv" or (batch == "full.csv" and (file.parent / "incremental.csv").exists()):
+        from reconcile import differences
+        # Verify the files used for the independent control calculation.
+        if batch == "incremental.csv":
+            original = con.execute("SELECT digest FROM audit WHERE batch='full.csv'").fetchone()[0]
+            if original != hashlib.sha256((file.parent / "full.csv").read_bytes()).hexdigest():
+                raise ValueError("DQ_LEDGER: source snapshot changed")
+        if differences(con, file.parent, ("full.csv",) if batch == "full.csv" else ("full.csv", "incremental.csv")):
+            raise RuntimeError("DQ_LEDGER: source and target mismatch")
+    if fail:
+        raise RuntimeError("Simulated failure before checkpoint")
+    con.execute("INSERT INTO audit VALUES(?,?,?,?,?,?,?)",(batch,digest,upper,len(rows),valid,len(rejected),valid-len(winners)))
+    if CONFIG["mode"]=="watermark":
+        con.execute("UPDATE control SET watermark=? WHERE id=1",(upper,))
+    return {"batch":batch,"status":"SUCCESS","reject_rate":rate,"raw":len(rows),"valid":valid,"rejected":len(rejected),"duplicates":valid-len(winners),"silver_count":silver_count,"silver_total_cents":silver_sum,"watermark":upper}
 
 def export(con,dest):
     dest.mkdir(parents=True,exist_ok=True)

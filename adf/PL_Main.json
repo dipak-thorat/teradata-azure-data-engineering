@@ -25,6 +25,18 @@
       "secretScope": {
         "type": "String",
         "defaultValue": "[parameters('secretScope')]"
+      },
+      "max_reject_rate": {
+        "type": "String",
+        "defaultValue": "0.25"
+      },
+      "sla_seconds": {
+        "type": "String",
+        "defaultValue": "3600"
+      },
+      "jdbc_partitions": {
+        "type": "String",
+        "defaultValue": "1"
       }
     },
     "activities": [
@@ -102,6 +114,18 @@
             },
             "secret_scope": {
               "value": "@pipeline().parameters.secretScope",
+              "type": "Expression"
+            },
+            "max_reject_rate": {
+              "value": "@pipeline().parameters.max_reject_rate",
+              "type": "Expression"
+            },
+            "sla_seconds": {
+              "value": "@pipeline().parameters.sla_seconds",
+              "type": "Expression"
+            },
+            "jdbc_partitions": {
+              "value": "@pipeline().parameters.jdbc_partitions",
               "type": "Expression"
             }
           }

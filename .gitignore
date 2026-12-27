@@ -7,3 +7,5 @@ deployment/parameters.dev.json
 *.pem
 *.key
 .DS_Store
+deployment/parameters.*.json
+!deployment/parameters.example.json

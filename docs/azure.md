@@ -20,7 +20,7 @@ These instructions describe a sandbox deployment. Cloud services may incur charg
 - Deploy ARM once to create the factory system-assigned managed identity. Provision identity permissions: ADF MI must be registered in Databricks, allowed workspace access and CAN ATTACH TO compute and notebook execution, with required Azure workspace IAM access. Grant ADF MI appropriate storage permissions. Validate ADF linked services in Studio.
 - Configure a UC catalog/schema from parameters, Access Connector managed identity, storage credential and external location covering lake_root. Grant the job identity USE CATALOG/SCHEMA, CREATE TABLE, MODIFY and READ FILES/WRITE FILES in sandbox. Secure storage and network using approved private connectivity and ACL/RBAC. No keys in code.
 - Create an Entra user for ADF MI in the Azure SQL control database. Grant SELECT on control tables and EXECUTE on included procedures. Use SSMS or Azure SQL Query Editor as admin for setup. Do not grant write access on client source.
-- Use Azure CLI and current Databricks CLI. Copy deployment/parameters.example.json to deployment/parameters.dev.json (ignored by Git). Replace all REPLACE values and environment settings. Use a unique factory name. Import notebooks/etl.py using workspace UI (path must match notebookPath), or use:
+- Use Azure CLI and current Databricks CLI. Copy deployment/parameters.example.json to deployment/parameters.dev.json (ignored by Git). Replace all REPLACE values and environment settings. Use a unique factory name. Import notebooks/lake.py as a Python module beside notebooks/etl.py, then import notebooks/etl.py using workspace UI (path must match notebookPath), or use:
 
 ~~~bash
 databricks workspace import-dir notebooks /Shared/teradata-azure-data-engineering --overwrite
@@ -51,7 +51,7 @@ ADF Studio > Author > PL_Main > Debug or Add trigger > Trigger now. For schedule
 |---|---|---|
 | Source connection or permission | ADF Monitor, SHIR logs or JDBC exception | Check private route, valid TLS trust, read-only grants and secrets |
 | Missing files or schema | ADF Copy, Databricks run output | Check input path/header, correct source issue |
-| Duplicate key | Silver validation | Select newest timestamp, deterministic hash tie-break, MERGE |
+| Duplicate key | Silver validation | Reject conflicting versions, collapse exact repeats, merge newer events |
 | Bad amount or null | Quarantine and audit | Correct through source owner, process approved correction batch |
 | Warehouse publication failed | Synapse procedure/ADF Monitor | Check permissions or schema; checkpoint unchanged, retry |
 | Checkpoint conflict | SQL procedure error | Avoid overlap, investigate, retry from last successful watermark |

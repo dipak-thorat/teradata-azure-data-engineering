@@ -7,5 +7,34 @@
     "Withdrawal",
     "Transfer"
   ],
-  "mode": "watermark"
+  "mode": "watermark",
+  "profiles": {
+    "dev": {
+      "files": [
+        "full.csv",
+        "incremental.csv"
+      ],
+      "max_reject_rate": 0.5,
+      "attempts": 1,
+      "sla_seconds": 120
+    },
+    "test": {
+      "files": [
+        "full.csv",
+        "incremental.csv"
+      ],
+      "max_reject_rate": 0.25,
+      "attempts": 2,
+      "sla_seconds": 60
+    },
+    "prod": {
+      "files": [
+        "full.csv",
+        "incremental.csv"
+      ],
+      "max_reject_rate": 0.2,
+      "attempts": 3,
+      "sla_seconds": 30
+    }
+  }
 }

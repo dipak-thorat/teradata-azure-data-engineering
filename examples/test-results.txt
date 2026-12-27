@@ -1,3 +1,11 @@
+test_conflict_with_historical_version (test_batch_safety.BatchSafety.test_conflict_with_historical_version) ... ok
+test_environment_and_deployment_contract (test_batch_safety.BatchSafety.test_environment_and_deployment_contract) ... ok
+test_f001_regression (test_batch_safety.BatchSafety.test_f001_regression) ... ok
+test_normalized_duplicate (test_batch_safety.BatchSafety.test_normalized_duplicate) ... ok
+test_persisted_version_conflict_and_recovery (test_batch_safety.BatchSafety.test_persisted_version_conflict_and_recovery) ... ok
+test_reconciliation_precedes_checkpoint (test_batch_safety.BatchSafety.test_reconciliation_precedes_checkpoint) ... ok
+test_same_batch_even_when_superseded (test_batch_safety.BatchSafety.test_same_batch_even_when_superseded) ... ok
+test_threshold_is_transactional (test_batch_safety.BatchSafety.test_threshold_is_transactional) ... ok
 test_amount_contract (test_etl.PipelineTests.test_amount_contract) ... ok
 test_changed_file (test_etl.PipelineTests.test_changed_file) ... ok
 test_conflicting_source_versions_fail (test_etl.PipelineTests.test_conflicting_source_versions_fail) ... ok
@@ -13,6 +21,6 @@ test_schema_mismatch (test_etl.PipelineTests.test_schema_mismatch) ... ok
 test_scientific_notation_quarantined (test_etl.PipelineTests.test_scientific_notation_quarantined) ... ok
 
 ----------------------------------------------------------------------
-Ran 13 tests in 0.401s
+Ran 21 tests in 0.570s
 
 OK

@@ -1,5 +1,7 @@
 """Compute controls from the source extracts independently of the ETL."""
 import csv
+import hashlib
+import json
 import re
 from datetime import date, datetime
 from pathlib import Path
@@ -7,10 +9,10 @@ from pathlib import Path
 DATA = Path(__file__).resolve().parents[1] / "data"
 
 
-def source_ledger(folder=DATA):
+def source_ledger(folder=DATA, files=("full.csv", "incremental.csv")):
     latest = {}
     seen = {}
-    for filename in ("full.csv", "incremental.csv"):
+    for filename in files:
         with (folder / filename).open(newline="", encoding="utf-8") as source:
             for row in csv.DictReader(source):
                 key = row["transaction_id"].strip()
@@ -39,10 +41,17 @@ def source_ledger(folder=DATA):
     return {key: entry for key, (_, entry) in latest.items()}
 
 
-def differences(db, folder=DATA):
-    expected = source_ledger(folder)
+def checksum(ledger):
+    payload = json.dumps(sorted(ledger.items()), separators=(",", ":")).encode()
+    return hashlib.sha256(payload).hexdigest()
+
+
+def differences(db, folder=DATA, files=("full.csv", "incremental.csv")):
+    expected = source_ledger(folder, files)
     actual = {key: tuple(values) for key, *values in db.execute(
         "SELECT id, entity, category, business_date, amount_cents FROM silver")}
+    if checksum(expected) == checksum(actual) and expected == actual:
+        return {}
     return {key: (expected.get(key), actual.get(key))
             for key in sorted(expected.keys() | actual.keys())
             if expected.get(key) != actual.get(key)}
@@ -58,4 +67,5 @@ if __name__ == "__main__":
         if issues:
             raise SystemExit(issues)
         source = source_ledger()
+        print("Canonical source SHA-256", checksum(source))
         print(f"Matched {len(source)} transactions, {sum(r[-1] for r in source.values())} cents")

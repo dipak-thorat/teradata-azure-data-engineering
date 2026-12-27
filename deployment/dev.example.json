@@ -1,0 +1,51 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "factoryName": {
+      "value": "REPLACE-dev-adf"
+    },
+    "workspaceUrl": {
+      "value": "https://adb-REPLACE.azuredatabricks.net"
+    },
+    "workspaceResourceId": {
+      "value": "/subscriptions/REPLACE/resourceGroups/REPLACE/providers/Microsoft.Databricks/workspaces/REPLACE"
+    },
+    "clusterId": {
+      "value": "REPLACE"
+    },
+    "storageAccount": {
+      "value": "REPLACE"
+    },
+    "container": {
+      "value": "portfolio"
+    },
+    "controlServer": {
+      "value": "REPLACE.database.windows.net"
+    },
+    "controlDatabase": {
+      "value": "etl_control_dev"
+    },
+    "catalog": {
+      "value": "portfolio_dev"
+    },
+    "schema": {
+      "value": "teradata_azure_data_engineering"
+    },
+    "notebookPath": {
+      "value": "/Shared/teradata-azure-data-engineering/etl"
+    },
+    "tdUrl": {
+      "value": "jdbc:teradata://REPLACE/DATABASE=demo_source,ENCRYPTDATA=ON"
+    },
+    "secretScope": {
+      "value": "portfolio-kv"
+    },
+    "synapseServer": {
+      "value": "REPLACE.sql.azuresynapse.net"
+    },
+    "synapseDatabase": {
+      "value": "REPLACE"
+    }
+  }
+}

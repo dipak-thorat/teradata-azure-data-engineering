@@ -20,6 +20,12 @@ Start a new local warehouse with `--batch full` or the default two-batch run. A 
 
 The Azure source query rereads the previous 48 hours, including the lower boundary, even if the maximum timestamp stays unchanged. The merge absorbs repeated rows. The cloud audit can count a previously seen input again. Backfill older arrivals or use change data capture for unbounded delays.
 
+## What happens when transactions conflict?
+
+An exact repeat is safe. Two valid records with the same key and change time but different amounts or attributes stop the batch with `DQ_CONFLICT`. SQLite rolls back the version ledger, audit, Silver rows and checkpoint together. Correct the source and replay the failed batch. The [regression suite](tests/test_batch_safety.py) covers historical conflicts, rollback and retry.
+
+[Operations and source mapping](docs/operations.md) · [Spark transformations](notebooks/lake.py) · [Delta integration tests](integration/test_delta.py)
+
 ## Amount validation
 
 Both implementations accept nonnegative decimal amounts with an optional leading plus sign, up to 16 integer digits excluding leading zeros and at most two fractional digits. Values such as `1e3`, `-0` and `1.000` go to quarantine.
@@ -33,6 +39,7 @@ python src/local_etl.py --batch full
 python src/local_etl.py --batch incremental
 python src/reconcile.py
 python -m unittest discover -s tests -v
+python src/pipeline.py --environment test
 python src/check_sql.py
 ~~~
 
@@ -57,9 +64,9 @@ Run `python src/check_sql.py` to execute the [reports](sql/analytics.sql) and [q
 
 ## Local performance
 
-**Median 0.2979 s | 33,570 rows/s**
+**Median 0.3012 s | 33,196 rows/s**
 
-Run `python src/benchmark.py` to time five fresh in-memory SQLite loads of 10,000 unique keys based on one valid row. Timing includes CSV reading, validation, merge and reconciliation. It excludes data generation, schema creation and CSV export. [Raw timings and versions](examples/benchmark.txt) vary by machine. Azure throughput remains unmeasured.
+Run `python src/benchmark.py` to time five fresh in-memory SQLite loads of 10,000 unique keys with varying dates, entities and amounts. Timing includes CSV reading, validation, merge and reconciliation. It excludes data generation, schema creation and CSV export. [Raw timings and versions](examples/benchmark.txt) vary by machine. See the [100,000-row run](examples/scale.txt) for a larger sample. Azure throughput remains unmeasured.
 
 ## Azure reference architecture
 
@@ -90,4 +97,4 @@ flowchart LR
 
 [Databricks notebook](notebooks/etl.py) · [ADF pipeline](adf/PL_Main.json) · [Quality checks](sql/quality_checks.sql) · [Azure setup and recovery guide](docs/azure.md)
 
-The cloud configuration has not been validated against live services. GitHub Actions runs the local suite and checks Python syntax.
+The cloud configuration has not been validated against live services. The CI workflow runs the local suite and a separate Spark and Delta job. Check the latest run for execution status.
