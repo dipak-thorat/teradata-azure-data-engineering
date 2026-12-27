@@ -6,25 +6,29 @@
 
 ## 1. From source to report
 
-Follow the numbered steps down each panel. Side branches show controls, exceptions and recovery. The architecture describes the intended deployment. Sample results use synthetic records.
+[![Teradata to Azure Synapse flowchart with decisions and recovery paths](workflow.svg)](workflow.svg)
 
-### 1. Bound the Teradata extract
+[Open the full-size flowchart](workflow.svg) · [notebooks/etl.py](notebooks/etl.py) · [notebooks/lake.py](notebooks/lake.py) · [sql/synapse.sql](sql/synapse.sql)
 
-[![Bound the Teradata extract, steps 1 to 5](workflow-1.svg)](workflow-1.svg)
+Diamonds show decisions, cylinders show storage and dashed arrows show retry paths. This design uses synthetic examples. Managed cloud services require separate validation.
 
-[Open full size](workflow-1.svg) · [Read the code](notebooks/etl.py)
+### Storage and consumers
 
-### 2. Build the financial snapshot
+The notebook uses the cached JDBC extract for validation. It writes a separate Bronze archive for replay. Synapse consumes the Parquet exports rather than the Delta table directories. UC means Unity Catalog. T stands for {catalog}.{schema}. The configured ADLS Gen2 root {lake_root} can be an address such as abfss://data@demo.dfs.core.windows.net/finance. Delta tables store Parquet data with a transaction log. Their physical paths depend on the catalog configuration.
 
-[![Build the financial snapshot, steps 6 to 10](workflow-2.svg)](workflow-2.svg)
-
-[Open full size](workflow-2.svg) · [Read the code](notebooks/lake.py)
-
-### 3. Publish the Synapse warehouse
-
-[![Publish the Synapse warehouse, steps 11 to 15](workflow-3.svg)](workflow-3.svg)
-
-[Open full size](workflow-3.svg) · [Read the code](sql/synapse.sql)
+| Handoff | Writer | Location and format | Reader and purpose |
+|---|---|---|---|
+| Source | Teradata | demo_source.financial_transactions · relational rows | Azure Databricks reads a bounded window over JDBC and caches the DataFrame. |
+| Bronze | Databricks | {lake_root}/bronze/{run_id}/ · ADLS Parquet | Operators can inspect the run snapshot. Silver processing uses the cached extract. |
+| Rejects | Databricks validation | {lake_root}/quarantine/{run_id} · Delta | Reviewers can inspect original fields and rejection reasons. Quality gates can block publication. |
+| Versions | Databricks insert-only merge | T.event_versions · Delta with key, timestamp and row hash | The next run compares hashes before merging. Conflicting values at the same version stop the load. |
+| Silver | PySpark and Delta MERGE | T.silver · Delta by transaction_id | Databricks reads the full current ledger for reconciliation, the fact snapshot and distinct accounts. |
+| Daily Gold | Databricks aggregation | T.gold_daily · Delta overwrite by business_date and transaction_type | The notebook reconciles counts and amounts. Check individual entries separately because offsetting errors can cancel out. |
+| Warehouse Gold | Databricks | T.gold_fact and T.gold_dim_account · Delta snapshots | Lakehouse users can query both tables. The same two DataFrames also feed the export. |
+| Export | Databricks | {lake_root}/warehouse_export/{run_id}/fact/ and dim/ · Parquet | Synapse dbo.publish_finance uses COPY INTO to load dbo.stage_fact and dbo.stage_dim. |
+| Serving | Synapse SQL transaction | dbo.fact_transactions and dbo.dim_account · dedicated SQL pool tables | After count checks, both tables are replaced together. dbo.v_daily_finance aggregates facts for a proposed Power BI report with 33 entries worth 30,582.25. |
+| Audit | Databricks notebook | {lake_root}/audit/{run_id} · JSON | Operations can inspect the run metrics. ADF receives a separate notebook result. |
+| Checkpoint | ADF after warehouse success | Azure SQL dbo.watermark · successful upper bound | The next extraction uses this checkpoint. Failed publication leaves the prior bound available for retry. |
 
 <details>
 <summary>Read all 15 steps as text</summary>
