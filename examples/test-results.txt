@@ -26,8 +26,9 @@ test_alarm (test_operations.OperationalChecks.test_alarm) ... ok
 test_covering_index (test_operations.OperationalChecks.test_covering_index) ... ok
 test_dashboard (test_operations.OperationalChecks.test_dashboard) ... ok
 test_recorded_experiment (test_operations.OperationalChecks.test_recorded_experiment) ... ok
+test_project_flow (test_workflow_output.WorkflowOutput.test_project_flow) ... ok
 
 ----------------------------------------------------------------------
-Ran 28 tests in 0.557s
+Ran 29 tests in 0.851s
 
 OK

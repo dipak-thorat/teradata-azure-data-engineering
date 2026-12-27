@@ -56,14 +56,184 @@ In the local runner, a malformed timestamp counts toward the rejection limit. On
 
 Use Python 3.10+ from the repository root. The scripts use the standard library and synthetic data.
 
-~~~bash
+### Check the Gold report
+
+Run this command from the repository root. It loads the synthetic files into a fresh SQLite database, prints Gold and tests the [walkthrough queries](PROJECT_FLOW.md). It does not change saved data.
+
+```bash
+python -u tests/test_workflow_output.py
+```
+
+**Observed output**
+
+```text
+business_date | category | record_count | total_cents
+2025-01-01 | Deposit | 1 | 512500
+2025-01-01 | Withdrawal | 1 | 166050
+2025-01-02 | Deposit | 6 | 924250
+2025-01-02 | Transfer | 6 | 419275
+2025-01-02 | Withdrawal | 5 | 117250
+2025-01-03 | Deposit | 4 | 177300
+2025-01-03 | Transfer | 5 | 429300
+2025-01-03 | Withdrawal | 5 | 312300
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.004s
+
+OK
+```
+
+<details>
+<summary>Read the SQL and its result</summary>
+
+```sql
+SELECT * FROM gold ORDER BY business_date, category;
+```
+
+```text
+business_date | category | record_count | total_cents
+2025-01-01 | Deposit | 1 | 512500
+2025-01-01 | Withdrawal | 1 | 166050
+2025-01-02 | Deposit | 6 | 924250
+2025-01-02 | Transfer | 6 | 419275
+2025-01-02 | Withdrawal | 5 | 117250
+2025-01-03 | Deposit | 4 | 177300
+2025-01-03 | Transfer | 5 | 429300
+2025-01-03 | Withdrawal | 5 | 312300
+```
+
+</details>
+
+### Reproduce the local run
+
+These results use a clean checkout and Python 3.12. Amounts in cents use two decimal places. Runtime varies. The JSON excerpts omit duration and timestamp. The cloud workflow above describes the deployment design.
+
+Local command
+
+```bash
 python src/local_etl.py --batch full
+```
+
+**Observed output**
+
+```text
+{
+  "batch": "full.csv",
+  "status": "SUCCESS",
+  "reject_rate": 0.038461538461538464,
+  "raw": 26,
+  "valid": 25,
+  "rejected": 1,
+  "duplicates": 1,
+  "silver_count": 24,
+  "silver_total_cents": 2212575,
+  "watermark": "2025-01-02T14:00:00",
+  "sla_breached": false
+}
+```
+
+Local command
+
+```bash
 python src/local_etl.py --batch incremental
+```
+
+**Observed output**
+
+```text
+{
+  "batch": "incremental.csv",
+  "status": "SUCCESS",
+  "reject_rate": 0.058823529411764705,
+  "raw": 17,
+  "valid": 16,
+  "rejected": 1,
+  "duplicates": 1,
+  "silver_count": 33,
+  "silver_total_cents": 3058225,
+  "watermark": "2025-01-03T14:00:00",
+  "sla_breached": false
+}
+```
+
+Local command
+
+```bash
 python src/reconcile.py
+```
+
+**Observed output**
+
+```text
+Canonical source SHA-256 8a3b74740a5c1c2da531cf9f1330408eb11eab3b7f9f14142183ec11eaac45f1
+Matched 33 transactions, 3058225 cents
+```
+
+Run the local suite, including the workflow output check
+
+```bash
 python -m unittest discover -s tests -v
+```
+
+**Observed output summary**
+
+```text
+Ran 29 tests in 0.851s
+
+OK
+```
+
+Local command
+
+```bash
 python src/pipeline.py --environment test
+```
+
+**Observed output**
+
+```text
+{
+  "batch": "full.csv",
+  "status": "SUCCESS",
+  "reject_rate": 0.038461538461538464,
+  "raw": 26,
+  "valid": 25,
+  "rejected": 1,
+  "duplicates": 1,
+  "silver_count": 24,
+  "silver_total_cents": 2212575,
+  "watermark": "2025-01-02T14:00:00",
+  "sla_breached": false,
+  "attempt": 1
+}
+{
+  "batch": "incremental.csv",
+  "status": "SUCCESS",
+  "reject_rate": 0.058823529411764705,
+  "raw": 17,
+  "valid": 16,
+  "rejected": 1,
+  "duplicates": 1,
+  "silver_count": 33,
+  "silver_total_cents": 3058225,
+  "watermark": "2025-01-03T14:00:00",
+  "sla_breached": false,
+  "attempt": 1
+}
+```
+
+Local command
+
+```bash
 python src/check_sql.py
-~~~
+```
+
+**Observed output**
+
+```text
+SQL checks passed for 8 daily groups and 3 categories
+Validated latest timestamps for 35 raw keys and top ten ordering
+```
 
 The main script writes to `output/`. Use a fresh directory with `--output` for a clean run. Both batches must use the same directory. The scenario script runs in memory.
 

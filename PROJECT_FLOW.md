@@ -12,9 +12,13 @@
 
 Diamonds show decisions, cylinders show storage and dashed arrows show retry paths. This design uses synthetic examples. Managed cloud services require separate validation.
 
+Run `python tests/test_workflow_output.py` from the repository root to check the SQL results below against fresh synthetic data.
+
 ### Storage and consumers
 
-The notebook uses the cached JDBC extract for validation. It writes a separate Bronze archive for replay. Synapse consumes the Parquet exports rather than the Delta table directories. UC means Unity Catalog. T stands for {catalog}.{schema}. The configured ADLS Gen2 root {lake_root} can be an address such as abfss://data@demo.dfs.core.windows.net/finance. Delta tables store Parquet data with a transaction log. Their physical paths depend on the catalog configuration.
+The notebook builds Silver from the cached JDBC extract. It writes a separate Bronze archive. Synapse checks staging counts. The independent Python reconciliation below compares individual entries and can detect offsetting errors.
+
+Keep lake_root at the container root unless you also adjust both Synapse COPY paths. The notebook uses the cached JDBC extract for validation. It writes a separate Bronze archive for replay. Synapse consumes the Parquet exports rather than the Delta table directories. UC means Unity Catalog. T stands for {catalog}.{schema}. The configured ADLS Gen2 root {lake_root} can be an address such as abfss://data@demo.dfs.core.windows.net. Delta tables store Parquet data with a transaction log. Their physical paths depend on the catalog configuration.
 
 | Handoff | Writer | Location and format | Reader and purpose |
 |---|---|---|---|
@@ -78,6 +82,14 @@ WHERE id IN ('F001', 'F002')
 ORDER BY id;
 ```
 
+**Observed SQLite output**
+
+```text
+id | entity | amount_cents
+F001 | ACC01 | 512500
+F002 | ACC02 | 166050
+```
+
 | Key | Expected cents | Hypothetical warehouse error |
 |---|---:|---:|
 | F001 | 512500 | 512501 |
@@ -87,11 +99,19 @@ ORDER BY id;
 [reconcile.py](src/reconcile.py) parses the source independently. With `db` connected to the populated local database, this example identifies both keys if the errors above are introduced.
 
 ```python
+import sqlite3
+import sys
+sys.path.insert(0, 'src')
 from reconcile import differences
 
-issues = differences(db)
-for key, (expected, actual) in sorted(issues.items()):
-    print(key, expected, actual)
+with sqlite3.connect('file:output/warehouse.sqlite?mode=ro', uri=True) as db:
+    print(differences(db))
+```
+
+**Observed after the local load**
+
+```text
+{}
 ```
 
 The comparison includes account, transaction type, business date and amount. A missing key appears with one side empty. A clean comparison returns `{}`. The Synapse staging count check alone would miss the balanced error. A production extension would compare the staged records against an independent source extract before publication.
