@@ -1,0 +1,11 @@
+{
+  "id": "transaction_id",
+  "entity": "account_id",
+  "category": "transaction_type",
+  "groups": [
+    "Deposit",
+    "Withdrawal",
+    "Transfer"
+  ],
+  "mode": "watermark"
+}

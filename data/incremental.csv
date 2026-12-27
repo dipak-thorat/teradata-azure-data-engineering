@@ -1,0 +1,6 @@
+transaction_id,account_id,transaction_type,business_date,amount,last_modified
+F001,ACC01,Deposit,2025-01-01,125.00,2025-01-03T09:00:00
+F006,ACC02,Withdrawal,2025-01-03,30.00,2025-01-03T10:00:00
+F007,ACC03,Transfer,2025-01-03,60.00,2025-01-03T10:30:00
+F006,ACC02,Withdrawal,2025-01-03,30.00,2025-01-03T10:00:00
+F008,ACC03,Transfer,2025-01-03,-20.00,2025-01-03T11:00:00

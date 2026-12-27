@@ -1,0 +1,215 @@
+{
+  "name": "PL_Main",
+  "properties": {
+    "parameters": {
+      "catalog": {
+        "type": "String",
+        "defaultValue": "[parameters('catalog')]"
+      },
+      "schema": {
+        "type": "String",
+        "defaultValue": "[parameters('schema')]"
+      },
+      "notebookPath": {
+        "type": "String",
+        "defaultValue": "[parameters('notebookPath')]"
+      },
+      "lake_root": {
+        "type": "String",
+        "defaultValue": "[concat('abfss://',parameters('container'),'@',parameters('storageAccount'),'.dfs.core.windows.net')]"
+      },
+      "tdUrl": {
+        "type": "String",
+        "defaultValue": "[parameters('tdUrl')]"
+      },
+      "secretScope": {
+        "type": "String",
+        "defaultValue": "[parameters('secretScope')]"
+      }
+    },
+    "activities": [
+      {
+        "name": "ReadCheckpoint",
+        "type": "Lookup",
+        "dependsOn": [],
+        "policy": {
+          "timeout": "0.02:00:00",
+          "retry": 1,
+          "retryIntervalInSeconds": 30,
+          "secureInput": false,
+          "secureOutput": false
+        },
+        "typeProperties": {
+          "source": {
+            "type": "AzureSqlSource",
+            "sqlReaderQuery": "SELECT CONVERT(varchar(27),last_success,126) AS watermark FROM dbo.watermark WHERE project_name='teradata-azure-data-engineering'"
+          },
+          "dataset": {
+            "referenceName": "DS_Control",
+            "type": "DatasetReference"
+          },
+          "firstRowOnly": true
+        }
+      },
+      {
+        "name": "ExtractAndTransform",
+        "type": "DatabricksNotebook",
+        "dependsOn": [
+          {
+            "activity": "ReadCheckpoint",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.02:00:00",
+          "retry": 1,
+          "retryIntervalInSeconds": 30,
+          "secureInput": false,
+          "secureOutput": false
+        },
+        "typeProperties": {
+          "notebookPath": {
+            "value": "@pipeline().parameters.notebookPath",
+            "type": "Expression"
+          },
+          "baseParameters": {
+            "catalog": {
+              "value": "@pipeline().parameters.catalog",
+              "type": "Expression"
+            },
+            "schema": {
+              "value": "@pipeline().parameters.schema",
+              "type": "Expression"
+            },
+            "lake_root": {
+              "value": "@pipeline().parameters.lake_root",
+              "type": "Expression"
+            },
+            "mode": "teradata",
+            "run_id": {
+              "value": "@pipeline().RunId",
+              "type": "Expression"
+            },
+            "old_watermark": {
+              "value": "@activity('ReadCheckpoint').output.firstRow.watermark",
+              "type": "Expression"
+            },
+            "td_url": {
+              "value": "@pipeline().parameters.tdUrl",
+              "type": "Expression"
+            },
+            "secret_scope": {
+              "value": "@pipeline().parameters.secretScope",
+              "type": "Expression"
+            }
+          }
+        },
+        "linkedServiceName": {
+          "referenceName": "LS_Databricks",
+          "type": "LinkedServiceReference"
+        }
+      },
+      {
+        "name": "PublishWarehouse",
+        "type": "SqlServerStoredProcedure",
+        "dependsOn": [
+          {
+            "activity": "ExtractAndTransform",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.02:00:00",
+          "retry": 1,
+          "retryIntervalInSeconds": 30,
+          "secureInput": false,
+          "secureOutput": false
+        },
+        "typeProperties": {
+          "storedProcedureName": "dbo.publish_finance",
+          "storedProcedureParameters": {
+            "run_id": {
+              "value": {
+                "value": "@pipeline().RunId",
+                "type": "Expression"
+              },
+              "type": "String"
+            },
+            "expected_fact": {
+              "value": {
+                "value": "@string(json(activity('ExtractAndTransform').output.runOutput).silver_count)",
+                "type": "Expression"
+              },
+              "type": "String"
+            },
+            "expected_dim": {
+              "value": {
+                "value": "@string(json(activity('ExtractAndTransform').output.runOutput).dim_count)",
+                "type": "Expression"
+              },
+              "type": "String"
+            }
+          }
+        },
+        "linkedServiceName": {
+          "referenceName": "LS_Synapse",
+          "type": "LinkedServiceReference"
+        }
+      },
+      {
+        "name": "CommitWatermark",
+        "type": "SqlServerStoredProcedure",
+        "dependsOn": [
+          {
+            "activity": "PublishWarehouse",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.02:00:00",
+          "retry": 1,
+          "retryIntervalInSeconds": 30,
+          "secureInput": false,
+          "secureOutput": false
+        },
+        "typeProperties": {
+          "storedProcedureName": "dbo.commit_watermark",
+          "storedProcedureParameters": {
+            "project_name": {
+              "value": "teradata-azure-data-engineering",
+              "type": "String"
+            },
+            "old_value": {
+              "value": {
+                "value": "@activity('ReadCheckpoint').output.firstRow.watermark",
+                "type": "Expression"
+              },
+              "type": "String"
+            },
+            "new_value": {
+              "value": {
+                "value": "@json(activity('ExtractAndTransform').output.runOutput).upper",
+                "type": "Expression"
+              },
+              "type": "String"
+            }
+          }
+        },
+        "linkedServiceName": {
+          "referenceName": "LS_Control",
+          "type": "LinkedServiceReference"
+        }
+      }
+    ],
+    "concurrency": 1,
+    "annotations": [
+      "Portfolio sample; run with environment-specific permissions"
+    ]
+  }
+}

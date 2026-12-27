@@ -1,0 +1,3 @@
+batch,digest,upper_watermark,raw_count,valid_count,rejected_count,duplicate_count
+full.csv,7aef7f5afdef660754d152babcfef91488b15a85af6f30bb3c1802e8600561cf,2025-01-02T11:00:00,6,5,1,1
+incremental.csv,e4f6ec18450b72026259c29b6c6572cbc404cabd12970136183a910fe910af91,2025-01-03T11:00:00,5,4,1,1
