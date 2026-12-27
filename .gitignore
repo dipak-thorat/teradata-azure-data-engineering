@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+output/
+.env
+deployment/parameters.dev.json
+*.pem
+*.key
+.DS_Store
