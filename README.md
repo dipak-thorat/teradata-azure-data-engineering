@@ -8,6 +8,13 @@
 
 Azure Data Factory coordinates a Databricks JDBC extract from Teradata. The design stages Parquet in ADLS Gen2, merges transactions into Delta Lake and publishes reporting tables to a Synapse dedicated SQL pool.
 
+<!-- controls -->
+**31 local tests passed** · [Failure and recovery example](PROJECT_FLOW.md#release-controls) · [Test code](tests/test_controls.py)
+
+Can two incorrect transactions pass a balanced cutover? The local test stages 33 transactions, then shifts one cent from F002 to F001. It detects the mismatch and demonstrates rollback after an interrupted replacement. The last complete report retains 3,058,225 cents. Source IDs map to VARCHAR(40), business dates to DATE, amounts to DECIMAL(18,2) and UTC change times to DATETIME2(6). The mapping test rejects rounding and excess timestamp precision.
+
+<!-- end controls -->
+
 ## Detailed workflow
 
 [![Teradata to Azure Synapse flowchart with decisions and recovery paths](workflow.svg)](workflow.svg)
@@ -178,7 +185,7 @@ python -m unittest discover -s tests -v
 **Observed output summary**
 
 ```text
-Ran 29 tests in 0.851s
+Ran 31 tests in 0.681s
 
 OK
 ```

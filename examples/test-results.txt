@@ -9,6 +9,8 @@ test_reference_ignores_invalid_time (test_batch_safety.BatchSafety.test_referenc
 test_rejected_future_row_cannot_advance_watermark (test_batch_safety.BatchSafety.test_rejected_future_row_cannot_advance_watermark) ... ok
 test_same_batch_even_when_superseded (test_batch_safety.BatchSafety.test_same_batch_even_when_superseded) ... ok
 test_threshold_is_transactional (test_batch_safety.BatchSafety.test_threshold_is_transactional) ... ok
+test_cutover (test_controls.Controls.test_cutover) ... ok
+test_mapping (test_controls.Controls.test_mapping) ... ok
 test_amount_contract (test_etl.PipelineTests.test_amount_contract) ... ok
 test_changed_file (test_etl.PipelineTests.test_changed_file) ... ok
 test_conflicting_source_versions_fail (test_etl.PipelineTests.test_conflicting_source_versions_fail) ... ok
@@ -29,6 +31,6 @@ test_recorded_experiment (test_operations.OperationalChecks.test_recorded_experi
 test_project_flow (test_workflow_output.WorkflowOutput.test_project_flow) ... ok
 
 ----------------------------------------------------------------------
-Ran 29 tests in 0.851s
+Ran 31 tests in 0.681s
 
 OK

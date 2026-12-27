@@ -120,6 +120,13 @@ result={"run_id":run_id,"upper":upper,"raw":raw_count,"valid":valid_count,"rejec
         "duplicates":valid_count-unique_count,"silver_count":ss[0],"silver_total":str(ss[1])}
 # Finance: fact/dimension snapshots are exported for Synapse to stage and publish.
 if PROJECT==1:
+    # Rebuild the control independently of the Silver merge using retained versions.
+    events = spark.table(table("event_versions"))
+    latest_ts = events.groupBy(ID).agg(F.max("last_modified").alias("last_modified"))
+    control = events.join(latest_ts, [ID, "last_modified"]).select(*FIELDS)
+    if not control.take(1):
+        raise ValueError("empty cutover")
+    control.write.mode("overwrite").parquet(f"{lake}/warehouse_export/{run_id}/control")
     fact=silver.select(*FIELDS)
     dim=silver.select(ENTITY).distinct()
     fact.write.format("delta").mode("overwrite").saveAsTable(table("gold_fact"))

@@ -29,8 +29,8 @@ Keep lake_root at the container root unless you also adjust both Synapse COPY pa
 | Silver | PySpark and Delta MERGE | T.silver · Delta by transaction_id | Databricks reads the full current ledger for reconciliation, the fact snapshot and distinct accounts. |
 | Daily Gold | Databricks aggregation | T.gold_daily · Delta overwrite by business_date and transaction_type | The notebook reconciles counts and amounts. Check individual entries separately because offsetting errors can cancel out. |
 | Warehouse Gold | Databricks | T.gold_fact and T.gold_dim_account · Delta snapshots | Lakehouse users can query both tables. The same two DataFrames also feed the export. |
-| Export | Databricks | {lake_root}/warehouse_export/{run_id}/fact/ and dim/ · Parquet | Synapse dbo.publish_finance uses COPY INTO to load dbo.stage_fact and dbo.stage_dim. |
-| Serving | Synapse SQL transaction | dbo.fact_transactions and dbo.dim_account · dedicated SQL pool tables | After count checks, both tables are replaced together. dbo.v_daily_finance aggregates facts for a proposed Power BI report with 33 entries worth 30,582.25. |
+| Export | Databricks | {lake_root}/warehouse_export/{run_id}/fact/, dim/ and control/ · Parquet | Synapse dbo.publish_finance uses COPY INTO to load dbo.stage_fact, dbo.stage_dim and dbo.stage_control. |
+| Serving | Synapse SQL transaction | dbo.fact_transactions and dbo.dim_account · dedicated SQL pool tables | After count, uniqueness and bidirectional record checks, both tables are replaced together. dbo.v_daily_finance aggregates facts for a proposed Power BI report with 33 entries worth 30,582.25. |
 | Audit | Databricks notebook | {lake_root}/audit/{run_id} · JSON | Operations can inspect the run metrics. ADF receives a separate notebook result. |
 | Checkpoint | ADF after warehouse success | Azure SQL dbo.watermark · successful upper bound | The next extraction uses this checkpoint. Failed publication leaves the prior bound available for retry. |
 
@@ -46,10 +46,10 @@ Keep lake_root at the container root unless you also adjust both Synapse COPY pa
 7. **Unambiguous versions?** — Compare transaction ID and modification time against stored row hashes. *No • stop* — Resolve conflicting payloads before choosing a winner. Exact repeats are safe.
 8. **Merge Silver by ID** — Retain distinct versions and apply the latest valid change per transaction. *Correction* — F001 increases from 4,100.00 to 5,125.00 while keeping one current deposit.
 9. **Build and reconcile Gold** — Compare daily totals to Silver. Build a fact snapshot and account dimension. *Sample result* — 33 current transactions total 30,582.25. The independent local check also compares individual keys.
-10. **Export both snapshots** — Write fact and dimension Parquet under the same warehouse_export run ID. *Handoff* — Return run metrics and expected counts to ADF. Keep both folders together for publication.
+10. **Export the snapshots and control** — Write fact, dimension and control Parquet under the same warehouse_export run ID. *Handoff* — Return run metrics and expected counts to ADF. Keep all three folders together for publication.
 11. **Start PublishWarehouse** — Pass the run ID and expected counts to dbo.publish_finance. *Guard* — Validate the run identifier before assembling paths. Serialize writers sharing staging tables.
-12. **Load both staging tables** — Truncate staging and COPY the fact and account Parquet snapshots. *Stop* — A failed copy leaves the current published tables in place. Check both export folders.
-13. **Both counts match?** — Compare each staging count with its expected snapshot count. *No • stop* — Retain the last published pair. Equal counts alone cannot catch offsetting money errors.
+12. **Load three staging tables** — Truncate staging and COPY the fact, account and control Parquet snapshots. *Stop* — A failed copy leaves the current published tables in place. Check all three export folders.
+13. **Do counts, keys and records match?** — Compare each staging count with its expected snapshot count. *No • stop* — Retain the last published pair. Equal counts alone cannot catch offsetting money errors.
 14. **Replace both tables** — Delete and insert the fact and dimension inside one transaction. *Rollback* — On failure roll back both replacements. Retry the complete pair before resuming reports.
 15. **CommitWatermark** — After warehouse success, ADF advances the Azure SQL checkpoint. *Recovery* — If the checkpoint fails, verify the last published pair and replay the overlap without appending duplicates.
 
@@ -58,7 +58,7 @@ Keep lake_root at the container root unless you also adjust both Synapse COPY pa
 1. **Choose the window.** Read the stored watermark from [the control database](sql/control.sql). The notebook obtains the Teradata maximum and reads from 48 hours before the prior watermark through that upper bound. An unchanged maximum still permits late arrivals. A record older than the overlap needs a separate backfill.
 2. **Protect the source.** The JDBC driver uses credentials from a secret scope. Limit parallel reads to the supported range of one to eight partitions. More readers can increase load on Teradata.
 3. **Choose one current transaction.** [Delta processing](notebooks/lake.py) checks historical versions for competing values at the same key and modification time. A newer valid version replaces the old one. An exact replay adds no extra value.
-4. **Publish the pair.** Export complete fact and account snapshots to separate Parquet folders under the same run ID. The dedicated pool procedure `dbo.publish_finance` loads both staging tables and checks their counts before replacing the published pair. ADF advances the watermark after publication.
+4. **Publish the pair.** Export complete fact and account snapshots to separate Parquet folders under the same run ID. The dedicated pool procedure `dbo.publish_finance` loads three staging tables and compares keys, counts and records before replacing the published pair. ADF advances the watermark after publication.
 
 ## 2. Trace F001
 
@@ -114,16 +114,45 @@ with sqlite3.connect('file:output/warehouse.sqlite?mode=ro', uri=True) as db:
 {}
 ```
 
-The comparison includes account, transaction type, business date and amount. A missing key appears with one side empty. A clean comparison returns `{}`. The Synapse staging count check alone would miss the balanced error. A production extension would compare the staged records against an independent source extract before publication.
+The comparison includes account, transaction type, business date and amount. A missing key appears with one side empty. A clean comparison returns `{}`. The Synapse staging count check alone would miss the balanced error. The warehouse procedure also compares the staged rows with a control rebuilt from event_versions. This catches export drift but shares upstream validation. The local ledger provides the independent source comparison.
 
 ## 4. Recovery and monitoring plan
 
 | Symptom | Investigation and recovery |
 |---|---|
-| Stage count differs | Check both export paths and run IDs. Keep the published pair and regenerate the incomplete export. |
+| Stage count differs | Check all three export paths and run IDs. Keep the published pair and regenerate the incomplete export. |
 | Failure during replacement | Confirm rollback, serialize publishers sharing staging tables and retry the complete pair. |
 | Warehouse committed but checkpoint failed | Verify the published run, then replay the overlap. Replacing the snapshot avoids double counting. |
 
 Inspect JDBC partition sizes, Spark shuffle by transaction ID and Synapse data movement during publication. Track checkpoint age, rejected rows, both stage counts and unmatched keys separately. [Local tests](tests/test_etl.py) describe expected behavior. These are design checks for a future cloud run.
 
 **Trade-off.** Full replacement keeps recovery simple. As the ledger grows, measure export volume and transaction duration before considering partition-level publication.
+
+<!-- controls -->
+## Release controls
+
+### Can two incorrect transactions pass a balanced cutover?
+
+The local test stages 33 transactions, then shifts one cent from F002 to F001. It detects the mismatch and demonstrates rollback after an interrupted replacement. The last complete report retains 3,058,225 cents. Source IDs map to VARCHAR(40), business dates to DATE, amounts to DECIMAL(18,2) and UTC change times to DATETIME2(6). The mapping test rejects rounding and excess timestamp precision.
+
+[Cutover simulation](src/cutover.py) · [Warehouse procedure](sql/synapse.sql) · [Skew experiment](integration/benchmark.py)
+
+```bash
+python tests/test_controls.py
+```
+
+**Observed local output** · Python 3.12, synthetic data. Timing varies.
+
+```text
+test_cutover (__main__.Controls.test_cutover) ... ok
+test_mapping (__main__.Controls.test_mapping) ... ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.008s
+
+OK
+```
+
+Before cutover, freeze one extraction bound, retain the old published pair and stop concurrent publishing. The notebook rebuilds a separate Parquet control from the latest event_versions rows. Load three staging tables. Check key uniqueness, dimension coverage and both directions of EXCEPT before replacing the live pair in one transaction. Only then advance the ADF watermark. For an existing pool provision stage_control and migrate the procedure separately. The setup SQL is for a fresh pool.
+
+If publication fails before commit, roll back both tables. If the checkpoint fails after commit, replay the same immutable snapshot. For a post-release data defect, republish a retained good export with its matching control and reconcile before resuming. Account hashing favors account joins but a hot account can dominate one distribution. The Spark test splits a heavy key across 13 buckets, combines partial sums and compares every account with the baseline. Measure actual Synapse skew separately.

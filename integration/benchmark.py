@@ -29,6 +29,13 @@ with tempfile.TemporaryDirectory() as folder:
                     raise RuntimeError("Aggregation drift")
                 print("AQE", adaptive, "trial", trial, "seconds", round(perf_counter()-start, 4))
             grouped.explain("formatted")
+        # Salt the hot account, then combine partial sums. Compare every account.
+        salted = (source.withColumn("salt", F.pmod("cents", F.lit(13)))
+                  .groupBy("account", "salt").agg(F.sum("cents").alias("partial"))
+                  .groupBy("account").agg(F.sum("partial").alias("total")))
+        if sorted(salted.collect()) != reference:
+            raise RuntimeError("skew mitigation changed totals")
+        salted.explain("formatted")
         from spark_capture import capture
         capture(spark, grouped)
     finally:
