@@ -1,6 +1,6 @@
 # Teradata to Azure Synapse migration
 
-[![Pipeline checks](https://github.com/thoratdataengineer-gif/teradata-azure-data-engineering/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/thoratdataengineer-gif/teradata-azure-data-engineering/actions/workflows/ci.yml) · [Dipak Thorat](https://www.linkedin.com/in/dipak-thorat-12aug91/)
+[![Pipeline checks](https://github.com/dipak-thorat/teradata-azure-data-engineering/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dipak-thorat/teradata-azure-data-engineering/actions/workflows/ci.yml) · [Dipak Thorat](https://www.linkedin.com/in/dipak-thorat-12aug91/)
 
 **[Project flow and worked example](PROJECT_FLOW.md)** · Trace a Teradata correction into Synapse and spot a one-cent mismatch.
 
